@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Themed AI & Online Chess</title>
+<!-- Chess logic library -->
+<script src="https://cloudflare.com"></script>
+<!-- Peer-to-Peer WebRTC library for serverless online multiplayer -->
+<script src="https://unpkg.com"></script>
+<style>
+  :root {
+    --bg-color: #1e1e24;
+    --panel-bg: #2b2b36;
+    --text-color: #f4f4f6;
+    --accent: #4ecca3;
+    --light-sq: #ebecd0;
+    --dark-sq: #739552;
+    --highlight: rgba(255, 255, 51, 0.5);
+    --valid-move: rgba(0, 0, 0, 0.2);
+  }
+
+  * { box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+  body {
+    background-color: var(--bg-color);
+    color: var(--text-color);
+    margin: 0;
+    padding: 20px;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    min-height: 100vh;
+  }
+
+  .container {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 25px;
+    max-width: 1100px;
+    width: 100%;
+    justify-content: center;
+  }
+
+  /* Chessboard Styling */
+  .board-wrapper {
+    position: relative;
+    padding: 12px;
+    background: var(--panel-bg);
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+  }
+
+  #board {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    grid-template-rows: repeat(8, 1fr);
+    width: min(85vw, 560px);
+    height: min(85vw, 560px);
+    border: 3px solid #111;
+    user-select: none;
+  }
+
+  .square {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    position: relative;
+    cursor: pointer;
+    transition: background-color 0.2s;
+  }
+
+  .square.light { background-color: var(--light-sq); }
+  .square.dark { background-color: var(--dark-sq); }
+  .square.selected { background-color: var(--highlight) !important; }
+  
+  .square.valid-dot::after {
+    content: '';
+    width: 28%;
+    height: 28%;
+    background: var(--valid-move);
+    border-radius: 50%;
+    position: absolute;
+  }
+
+  .square.valid-capture::after {
+    content: '';
+    width: 82%;
+    height: 82%;
+    border: 5px solid var(--valid-move);
+    border-radius: 50%;
+    position: absolute;
+  }
+
+  .piece {
+    width: 82%;
+    height: 82%;
+    pointer-events: none;
+    transition: transform 0.15s ease;
+  }
+
+  /* Control Panel Styling */
+  .controls {
+    background: var(--panel-bg);
+    padding: 20px;
+    border-radius: 12px;
+    width: 340px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+  }
+
+  h2 { margin: 0 0 5px 0; font-size: 1.4rem; color: var(--accent); }
+  .section {
+    background: rgba(0,0,0,0.2);
+    padding: 12px;
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  label { font-size: 0.85rem; color: #bbb; font-weight: bold; text-transform: uppercase; }
+  select, input, button {
+    padding: 10px;
+    border-radius: 6px;
+    border: none;
+    font-size: 0.95rem;
+  }
+
+  select, input { background: #1a1a22; color: white; border: 1px solid #444; }
+  button {
+    background: var(--accent);
+    color: #111;
+    font-weight: bold;
+    cursor: pointer;
+    transition: opacity 0.2s;
+  }
+  button:hover { opacity: 0.9; }
+  button.secondary { background: #4a4e69; color: white; }
+
+  .status-box {
+    background: #16161d;
+    padding: 12px;
+    border-radius: 8px;
+    border-left: 4px solid var(--accent);
+    font-weight: 500;
+  }
+
+  .peer-row { display: flex; gap: 6px; }
+  .peer-row input { flex: 1; min-width: 0; }
+  small { color: #999; font-size: 0.8rem; }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <!-- Chessboard -->
+  <div class="board-wrapper">
+    <div id="board"></div>
+  </div>
+
+  <!-- Sidebar Controls -->
+  <div class="controls">
+    <h2>Chess Arena</h2>
+    
+    <div class="status-box" id="status">Turn: White</div>
+
+    <!-- Game Mode -->
+    <div class="section">
+      <label>Game Mode</label>
+      <select id="gameMode" onchange="changeMode()">
+        <option value="ai-easy">vs AI — Easy (Casual)</option>
+        <option value="ai-medium" selected>vs AI — Medium (Tactical)</option>
+        <option value="ai-hard">vs AI — Hard (Deep Search)</option>
+        <option value="local">Local 2-Player (Pass & Play)</option>
+        <option value="online">Online Multiplayer (P2P)</option>
+      </select>
+      <button onclick="resetGame()">New / Reset Game</button>
+    </div>
+
+    <!-- Piece & Board Themes -->
+    <div class="section">
+      <label>Visual Theme</label>
+      <select id="themeSelect" onchange="applyTheme()">
+        <option value="classic">Classic Tournament (Green/Ivory)</option>
+        <option value="cyberpunk">Neon Cyberpunk (Glowing Cyan/Pink)</option>
+        <option value="royal">Royal Gold & Obsidian</option>
+        <option value="minimal">Minimalist Bauhaus Geometric</option>
+      </select>
+    </div>
+
+    <!-- Online Multiplayer Panel -->
+    <div class="section" id="onlinePanel" style="display:none;">
+      <label>Online Battle (Peer-to-Peer)</label>
+      <small>Your Room ID (Share with friend):</small>
+      <div class="peer-row">
+        <input type="text" id="myPeerId" readonly value="Generating ID...">
+        <button class="secondary" onclick="copyId()">Copy</button>
+      </div>
+      <small>Or join a friend's Room ID:</small>
+      <div class="peer-row">
+        <input type="text" id="remotePeerId" placeholder="Paste Friend ID">
+        <button onclick="connectToPeer()">Join</button>
+      </div>
+      <small id="netStatus">Status: Waiting for connection...</small>
+    </div>
+  </div>
+</div>
+
+<script>
+// ==========================================
+// 1. CUSTOM SVG PIECE THEMES & BOARD COLORS
+// ==========================================
+const THEMES = {
+  classic: {
+    light: '#ebecd0', dark: '#739552',
+    wFill: '#ffffff', wStroke: '#111111',
+    bFill: '#222222', bStroke: '#000000',
+    style: 'standard'
+  },
+  cyberpunk: {
+    light: '#1b1f3b', dark: '#0f1123',
+    wFill: '#00f5d4', wStroke: '#00bbf9',
+    bFill: '#f15bb5', bStroke: '#9b5de5',
+    style: 'standard'
+  },
+  royal: {
+    light: '#d4af37', dark: '#2c2c34',
+    wFill: '#fff8dc', wStroke: '#8b6508',
+    bFill: '#141414', bStroke: '#d4af37',
+    style: 'standard'
+  },
+  minimal: {
+    light: '#e5e5e5', dark: '#525252',
+    wFill: '#ffffff', wStroke: '#111111',
+    bFill: '#171717', bStroke: '#ffffff',
+    style: 'geometric'
+  }
+};
+
+function getPieceSVG(type, color, themeKey) {
+  const t = THEMES[themeKey];
+  const fill = color === 'w' ? t.wFill : t.bFill;
+  const stroke = color === 'w' ? t.wStroke : t.bStroke;
+  const glow = themeKey === 'cyberpunk' ? `filter="drop-shadow(0 0 4px ${fill})"` : '';
+
+  // Minimalist Bauhaus Geometric Theme
+  if (t.style === 'geometric') {
+    const shapes = {
+      p: `<circle cx="50" cy="55" r="22" fill="${fill}" stroke="${stroke}" stroke-width="6"/>`,
+      r: `<rect x="25" y="25" width="50" height="50" fill="${fill}" stroke="${stroke}" stroke-width="6"/>`,
+      n: `<polygon points="25,75 50,20 75,75 50,60" fill="${fill}" stroke="${stroke}" stroke-width="6"/>`,
+      b: `<polygon points="50,18 78,50 50,82 22,50" fill="${fill}" stroke="${stroke}" stroke-width="6"/>`,
+      q: `<circle cx="50" cy="50" r="30" fill="${fill}" stroke="${stroke}" stroke-width="6"/><circle cx="50" cy="50" r="10" fill="${stroke}"/>`,
+      k: `<rect x="22" y="22" width="56" height="56" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="6"/><path d="M50 32 V68 M32 50 H68" stroke="${stroke}" stroke-width="6"/>`
+    };
+    return `<svg viewBox="0 0 100 100" class="piece">${shapes[type]}</svg>`;
+  }
+
+  // Standard Stylized Chess Pieces
+  const paths = {
+    p: `<path d="M50 22a13 13 0 1 0 0 26 13 13 0 1 0 0-26zm-18 56h36l-6-26H38l-6 26zm-6 8h48v6H26z"/>`,
+    r: `<path d="M28 22h10v8h7v-8h10v8h7v-8h10v16l-6 6v28l8 8v6H26v-6l8-8V44l-6-6V22z"/>`,
+    n: `<path d="M32 82h40v6H28v-6l6-12c-4-12 2-28 12-34l-4-12 14 6c12 2 20 14 18 28-2 10-12 12-18 12l4 12z"/>`,
+    b: `<path d="M50 16a6 6 0 1 0 0 12 6 6 0 1 0 0-12zm0 14c-12 10-16 24-10 38h20c6-14 2-28-10-38zm-20 46h40v8H30z"/>`,
+    q: `<path d="M20 30l12 24 8-28 10 28 10-28 8 28 12-24-6 44H26l-6-44zm6 50h48v6H26z"/>`,
+    k: `<path d="M46 12h8v8h8v8h-8v8h-8v-8h-8v-8h8v-8zm-18 32h44l-6 32H34l-6-32zm-2 38h48v6H26z"/>`
+  };
+  return `<svg viewBox="0 0 100 100" class="piece" ${glow} fill="${fill}" stroke="${stroke}" stroke-width="4" stroke-linejoin="round">${paths[type]}</svg>`;
+}
+
+// ==========================================
+// 2. GAME STATE & RENDERING
+// ==========================================
+const game = new Chess();
+let selectedSquare = null;
+let validMoves = [];
+let currentTheme = 'classic';
+let gameMode = 'ai-medium';
+let playerColor = 'w'; // Used for online mode
+let isAiThinking = false;
+
+function applyTheme() {
+  currentTheme = document.getElementById('themeSelect').value;
+  const t = THEMES[currentTheme];
+  document.documentElement.style.setProperty('--light-sq', t.light);
+  document.documentElement.style.setProperty('--dark-sq', t.dark);
+  renderBoard();
+}
+
+function renderBoard() {
+  const boardEl = document.getElementById('board');
+  boardEl.innerHTML = '';
+  const boardState = game.board();
+
+  // Flip board if playing Black online
+  const ranks = (gameMode === 'online' && playerColor === 'b') ? [7,6,5,4,3,2,1,0] : [0,1,2,3,4,5,6,7];
+  const files = (gameMode === 'online' && playerColor === 'b') ? [7,6,5,4,3,2,1,0] : [0,1,2,3,4,5,6,7];
+
+  for (let r of ranks) {
+    for (let f of files) {
+      const sqName = String.fromCharCode(97 + f) + (8 - r);
+      const sqEl = document.createElement('div');
+      const isLight = (r + f) % 2 === 0;
+      sqEl.className = `square ${isLight ? 'light' : 'dark'}`;
+
+      if (selectedSquare === sqName) sqEl.classList.add('selected');
+
+      const moveMatch = validMoves.find(m => m.to === sqName);
+      if (moveMatch) {sqEl.classList.add(moveMatch.captured ? 'valid-capture' : 'valid-dot');
+}
+const piece = boardState[r][f];
+if (piece) {
+sqEl.innerHTML = getPieceSVG(piece.type, piece.color, currentTheme);
+}
+sqEl.onclick = () => onSquareClick(sqName);
+boardEl.appendChild(sqEl);
+}
+}
+updateStatus();
+}
+function onSquareClick(sqName) {
+if (game.game_over() || isAiThinking) return;
+// Enforce turn restrictions in AI and Online modes
+if (gameMode.startsWith('ai-') && game.turn() !== 'w') return;
+if (gameMode === 'online' && game.turn() !== playerColor) return;
+// Attempt move if clicking a valid target square
+const moveAttempt = validMoves.find(m => m.to === sqName);
+if (moveAttempt) {
+const moveObj = { from: selectedSquare, to: sqName, promotion: 'q' };
+executeMove(moveObj);
+return;
+}
+// Select piece
+const piece = game.get(sqName);
+if (piece && piece.color === game.turn()) {
+selectedSquare = sqName;
+validMoves = game.moves({ square: sqName, verbose: true });
+} else {
+selectedSquare = null;
+validMoves = [];
+}
+renderBoard();
+}
+function executeMove(moveObj, fromNetwork = false) {
+const result = game.move(moveObj);
+if (!result) return;
+selectedSquare = null;
+validMoves = [];
+renderBoard();
+// Send move to online opponent
+if (gameMode === 'online' && !fromNetwork && conn && conn.open) {
+conn.send({ type: 'move', move: moveObj });
+}
+// Trigger AI move
+if (gameMode.startsWith('ai-') && !game.game_over() && game.turn() === 'b') {
+isAiThinking = true;
+updateStatus();
+setTimeout(makeAIMove, 250);
+}
+}
+function updateStatus() {
+const statusEl = document.getElementById('status');
+let text = '';
+const turnName = game.turn() === 'w' ? 'White' : 'Black';
+if (game.in_checkmate()) {
+text = Checkmate! ${turnName === 'White' ? 'Black' : 'White'} wins!;
+} else if (game.in_draw()) {
+text = 'Game Over — Draw!';
+} else {
+text = Turn: ${turnName};
+if (game.in_check()) text += ' (CHECK!)';
+if (isAiThinking) text = 'AI is calculating...';
+}
+statusEl.textContent = text;
+}
+function changeMode() {
+gameMode = document.getElementById('gameMode').value;
+document.getElementById('onlinePanel').style.display = gameMode === 'online' ? 'flex' : 'none';
+if (gameMode === 'online' && !peer) initPeer();
+resetGame();
+}
+function resetGame() {
+game.reset();
+selectedSquare = null;
+validMoves = [];
+isAiThinking = false;
+if (gameMode === 'online' && conn && conn.open) {
+conn.send({ type: 'reset' });
+}
+renderBoard();
+}
+// ==========================================
+// 3. CHESS AI (MINIMAX + ALPHA-BETA PRUNING)
+// ==========================================
+const PIECE_VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+// Positional bonus tables (encourages center control & development)
+const PST = {
+p: [
+[0,  0,  0,  0,  0,  0,  0,  0],
+[50, 50, 50, 50, 50, 50, 50, 50],
+[10, 10, 20, 30, 30, 20, 10, 10],
+[5,  5, 10, 25, 25, 10,  5,  5],
+[0,  0,  0, 20, 20,  0,  0,  0],
+[5, -5,-10,  0,  0,-10, -5,  5],
+[5, 10, 10,-20,-20, 10, 10,  5],
+[0,  0,  0,  0,  0,  0,  0,  0]
+],
+n: [
+[-50,-40,-30,-30,-30,-30,-40,-50],
+[-40,-20,  0,  0,  0,  0,-20,-40],
+[-30,  0, 10, 15, 15, 10,  0,-30],
+[-30,  5, 15, 20, 20, 15,  5,-30],
+[-30,  0, 15, 20, 20, 15,  0,-30],
+[-30,  5, 10, 15, 15, 10,  5,-30],
+[-40,-20,  0,  5,  5,  0,-20,-40],
+[-50,-40,-30,-30,-30,-30,-40,-50]
+]
+};
+function evaluateBoard(board) {
+let total = 0;
+for (let r = 0; r < 8; r++) {
+for (let c = 0; c < 8; c++) {
+const piece = board[r][c];
+if (!piece) continue;
+let val = PIECE_VALUES[piece.type] || 0;
+if (PST[piece.type]) {
+val += piece.color === 'w' ? PST[piece.type][r][c] : PST[piece.type][7 - r][c];
+}
+total += piece.color === 'w' ? val : -val;
+}
+}
+return total;
+}
+function minimax(depth, alpha, beta, isMaximizing) {
+if (depth === 0 || game.game_over()) {
+return evaluateBoard(game.board());
+}
+const moves = game.moves();
+if (isMaximizing) {
+let maxEval = -Infinity;
+for (let m of moves) {
+game.move(m);
+const ev = minimax(depth - 1, alpha, beta, false);
+game.undo();
+maxEval = Math.max(maxEval, ev);
+alpha = Math.max(alpha, ev);
+if (beta <= alpha) break;
+}
+return maxEval;
+} else {
+let minEval = Infinity;
+for (let m of moves) {
+game.move(m);
+const ev = minimax(depth - 1, alpha, beta, true);
+game.undo();
+minEval = Math.min(minEval, ev);
+beta = Math.min(beta, ev);
+if (beta <= alpha) break;
+}
+return minEval;
+}
+}
+function makeAIMove() {
+const moves = game.moves({ verbose: true });
+if (moves.length === 0) return;
+let chosenMove;
+if (gameMode === 'ai-easy') {
+// Easy: 70% random moves, 30% captures
+const captures = moves.filter(m => m.captured);
+if (captures.length > 0 && Math.random() < 0.3) {
+chosenMove = captures[Math.floor(Math.random() * captures.length)];
+} else {
+chosenMove = moves[Math.floor(Math.random() * moves.length)];
+}
+} else {
+// Medium (depth 2) vs Hard (depth 3)
+const depth = gameMode === 'ai-medium' ? 2 : 3;
+let bestValue = Infinity;
+// Shuffle moves slightly so AI doesn't play identical games every time
+moves.sort(() => Math.random() - 0.5);
+for (let m of moves) {
+game.move(m);
+const boardValue = minimax(depth - 1, -Infinity, Infinity, true);
+game.undo();
+if (boardValue < bestValue) {
+bestValue = boardValue;
+chosenMove = m;
+}
+}
+}
+isAiThinking = false;
+executeMove(chosenMove);
+}
+// ==========================================
+// 4. ONLINE MULTIPLAYER (WEBRTC VIA PEERJS)
+// ==========================================
+let peer = null;
+let conn = null;
+function initPeer() {
+peer = new Peer();
+peer.on('open', (id) => {
+document.getElementById('myPeerId').value = id;
+});
+// Incoming connection (Host plays White)
+peer.on('connection', (connection) => {
+conn = connection;
+playerColor = 'w';
+setupConnectionHandlers();
+document.getElementById('netStatus').textContent = 'Connected! You are playing White.';
+game.reset();
+renderBoard();
+});
+}
+function connectToPeer() {
+const remoteId = document.getElementById('remotePeerId').value.trim();
+if (!remoteId || !peer) return;
+conn = peer.connect(remoteId);
+playerColor = 'b'; // Joiner plays Black
+setupConnectionHandlers();
+document.getElementById('netStatus').textContent = 'Connected! You are playing Black.';
+game.reset();
+renderBoard();
+}
+function setupConnectionHandlers() {
+conn.on('data', (data) => {
+if (data.type === 'move') {
+executeMove(data.move, true);
+} else if (data.type === 'reset') {
+game.reset();
+selectedSquare = null;
+validMoves = [];
+renderBoard();
+}
+});
+conn.on('close', () => {
+document.getElementById('netStatus').textContent = 'Opponent disconnected.';
+});
+}
+function copyId() {
+const idInput = document.getElementById('myPeerId');
+idInput.select();
+navigator.clipboard.writeText(idInput.value);
+alert('Room ID copied! Send it to your friend.');
+}
+// Start game
+applyTheme();
